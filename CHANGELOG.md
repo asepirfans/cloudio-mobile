@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.0.1 — 2026-12-06
+
+Playback stability & social media resolver update for Android and iOS.
+
+- Add signed stream token (`exp` + `sig` HMAC-SHA256) support for `resolver.cloudiolabs.my.id`.
+- Route playback directly through the signed resolver gateway when configured, eliminating local YouTube bot-check stalls and mid-song 403 errors.
+- Add Instagram link support and route TikTok/Instagram fallback extraction through the authenticated `/mobile/media` endpoint.
+- Add `.env.example` and unit tests verifying stream/media HMAC token generation.
+
 ## 1.0.0-preview.1 — 2026-10-18
 
 First public development preview for Android and iOS.

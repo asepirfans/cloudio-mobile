@@ -131,7 +131,7 @@ class AudioResolverService {
     required bool gatewayOnly,
     required bool forceRefresh,
   }) async {
-    if (gatewayOnly) {
+    if (gatewayOnly || (_testLoaders == null && ApiConfig.hasStreamSecret)) {
       return ApiConfig.resolverStreamUri(videoId, refresh: forceRefresh)
           .toString();
     }
