@@ -1251,7 +1251,7 @@ class PlayerController extends ChangeNotifier with WidgetsBindingObserver {
       uri,
       tag: mediaItem,
       headers: track.isTikTokSound && uri.scheme != 'file'
-          ? TikTokSoundService.playbackHeaders
+          ? TikTokSoundService.headersForUri(uri)
           : null,
     );
     final darwin = defaultTargetPlatform == TargetPlatform.iOS ||

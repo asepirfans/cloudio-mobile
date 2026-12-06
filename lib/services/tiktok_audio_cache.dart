@@ -59,7 +59,8 @@ class TikTokAudioCache {
       throw const TikTokSongException('Cache audio belum tersedia.');
     }
     final sound = await source.resolve(track.sourceUrl!, refresh: refresh);
-    if (sound.track.id != track.id) {
+    if (sound.track.id != track.id &&
+        sound.track.sourceUrl != track.sourceUrl) {
       throw const TikTokSongException('Identitas sound TikTok berubah.');
     }
     final deadline = DateTime.now().add(const Duration(seconds: 45));
@@ -127,7 +128,7 @@ class TikTokAudioCache {
           .send(http.Request('GET', uri)
             ..followRedirects = false
             ..headers.addAll(
-                {...TikTokSoundService.playbackHeaders, 'Range': 'bytes=0-'}))
+                {...TikTokSoundService.headersForUri(uri), 'Range': 'bytes=0-'}))
           .timeout(remaining());
       if (response.isRedirect) {
         await response.stream.listen((_) {}).cancel();

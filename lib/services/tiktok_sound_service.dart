@@ -3,7 +3,9 @@ import 'dart:convert';
 
 import 'package:http/http.dart' as http;
 
+import '../config/api_config.dart';
 import '../models/track.dart';
+import 'instagram_song_service.dart';
 import 'social_media_http.dart';
 import 'tiktok_song_service.dart';
 
@@ -30,6 +32,16 @@ class TikTokSoundService {
     'User-Agent': 'Mozilla/5.0',
     'Referer': 'https://www.tiktok.com/',
   };
+  static Map<String, String> headersForUri(Uri uri) {
+    if (uri.host.contains('cdninstagram.com') ||
+        uri.host.contains('fbcdn.net')) {
+      return {
+        'User-Agent': 'Mozilla/5.0',
+        'Referer': 'https://www.instagram.com/',
+      };
+    }
+    return playbackHeaders;
+  }
   static const _pageHeaders = {
     'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) '
         'AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36',
@@ -37,38 +49,119 @@ class TikTokSoundService {
   };
 
   Future<TikTokSound> resolve(String input, {bool refresh = false}) async {
-    final uri = TikTokSongService.extractLink(input);
-    if (uri == null) {
-      throw const TikTokSongException('Link TikTok tidak valid.');
+    final tikTokUri = TikTokSongService.extractLink(input);
+    final igUri = InstagramSongService.extractLink(input);
+    if (tikTokUri == null && igUri == null) {
+      throw const TikTokSongException('Link TikTok atau Instagram tidak valid.');
     }
-    final key = uri.replace(query: '', fragment: '').toString();
+    final key =
+        (tikTokUri ?? igUri)!.replace(query: '', fragment: '').toString();
     final cached = _cache[key];
     if (!refresh &&
         cached != null &&
         DateTime.now().difference(cached.time) < const Duration(seconds: 90)) {
       return cached.sound;
     }
-    final page = await readSocialMedia(_client, uri,
-        allowed: (next) =>
-            next.scheme == 'https' &&
-            TikTokSongService.extractLink(next.toString()) != null,
-        headers: _pageHeaders,
-        timeout: const Duration(seconds: 18));
-    final id = page == null ? null : _postId(page.uri);
-    final requestedId = _postId(uri);
-    if (id == null || (requestedId != null && id != requestedId)) {
+
+    // Instagram: direct remote resolution via resolver API
+    if (igUri != null) {
+      final remote = await _resolveRemote(input);
+      if (remote != null) {
+        if (_cache.length >= 20) _cache.remove(_cache.keys.first);
+        _cache[key] = (time: DateTime.now(), sound: remote);
+        return remote;
+      }
       throw const TikTokSongException(
-          'Post TikTok tidak dapat dibaca. Coba link post publik.');
+          'Post Instagram belum dapat dibaca. Coba Reel/post publik.');
     }
-    final sound = parse(socialPageText(page!.bytes), id, page.uri);
-    if (sound == null || sound.media.isEmpty) {
-      throw const TikTokSongException(
-          'Sound asli post ini belum dapat diakses. '
-          'Coba lagi atau pilih Cari lagu lengkap.');
+
+    // TikTok: try local client-side parse first
+    try {
+      final page = await readSocialMedia(_client, tikTokUri!,
+          allowed: (next) =>
+              next.scheme == 'https' &&
+              TikTokSongService.extractLink(next.toString()) != null,
+          headers: _pageHeaders,
+          timeout: const Duration(seconds: 18));
+      final id = page == null ? null : _postId(page.uri);
+      final requestedId = _postId(tikTokUri);
+      if (id != null && (requestedId == null || id == requestedId)) {
+        final sound = parse(socialPageText(page!.bytes), id, page.uri);
+        if (sound != null && sound.media.isNotEmpty) {
+          if (_cache.length >= 20) _cache.remove(_cache.keys.first);
+          _cache[key] = (time: DateTime.now(), sound: sound);
+          return sound;
+        }
+      }
+    } catch (_) {
+      // Fall through to remote resolver
     }
-    if (_cache.length >= 20) _cache.remove(_cache.keys.first);
-    _cache[key] = (time: DateTime.now(), sound: sound);
-    return sound;
+
+    // TikTok fallback: remote resolver
+    final remote = await _resolveRemote(input);
+    if (remote != null) {
+      if (_cache.length >= 20) _cache.remove(_cache.keys.first);
+      _cache[key] = (time: DateTime.now(), sound: remote);
+      return remote;
+    }
+
+    throw const TikTokSongException(
+        'Sound asli post ini belum dapat diakses. '
+        'Coba lagi atau pilih Cari lagu lengkap.');
+  }
+
+  Future<TikTokSound?> _resolveRemote(String input) async {
+    try {
+      final endpoint = ApiConfig.mediaResolveUri(input);
+      final resp =
+          await _client.get(endpoint).timeout(const Duration(seconds: 15));
+      if (resp.statusCode == 200) {
+        final data = jsonDecode(utf8.decode(resp.bodyBytes));
+        if (data is Map && data['status'] == 'success') {
+          final audioUrl = data['audio_url'] as String?;
+          if (audioUrl == null || audioUrl.isEmpty) return null;
+          final audioUri = Uri.tryParse(audioUrl);
+          if (audioUri == null) return null;
+
+          final rawStr =
+              (data['id'] != null && data['id'].toString().isNotEmpty)
+                  ? data['id'].toString()
+                  : input;
+          final numericId = toNumericId(rawStr);
+          final title = data['title']?.toString() ?? 'Original Audio';
+          final artist = data['artist']?.toString() ?? 'Creator';
+          final cover = data['cover_url']?.toString();
+          final durationSec = (data['duration'] as num?)?.toInt() ?? 0;
+
+          final track = Track(
+            id: 'tiktok:$numericId',
+            title: title,
+            artist: artist,
+            artworkUrl: (cover != null && cover.isNotEmpty) ? cover : null,
+            duration: durationSec > 0 ? Duration(seconds: durationSec) : null,
+            sourceUrl: input,
+            provider: 'tiktok',
+          );
+
+          return TikTokSound(
+            track: track,
+            media: [audioUri],
+            audioOnlyMedia: const {},
+          );
+        }
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  static String toNumericId(String raw) {
+    if (RegExp(r'^[0-9]+$').hasMatch(raw)) return raw;
+    var hash = 0xcbf29ce484222325;
+    for (final unit in utf8.encode(raw)) {
+      hash ^= unit;
+      hash = (hash * 0x100000001b3) & 0x7fffffffffffffff;
+    }
+    return hash.toString();
   }
 
   static String? _postId(Uri uri) =>

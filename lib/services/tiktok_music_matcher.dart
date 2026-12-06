@@ -59,6 +59,13 @@ class TikTokMusicMatcher {
 
   double score(TikTokSong song, Track track) {
     if (MusicSearchFilter.isSpokenContent(track.title, track.artist)) return 0;
+    if (song.isHint) {
+      final wanted = _words(cleanTitle(song.title));
+      if (wanted.isEmpty) return 0.6;
+      final found = _words('${cleanTitle(track.title)} ${track.artist}');
+      final overlap = wanted.intersection(found).length / wanted.length;
+      return (0.6 + overlap * 0.4).clamp(0.0, 1.0);
+    }
     final wanted = _words(cleanTitle(song.title));
     if (wanted.isEmpty) return 0;
     final found = _words('${cleanTitle(track.title)} ${track.artist}');

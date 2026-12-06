@@ -132,13 +132,6 @@ class _SearchScreenState extends State<SearchScreen> {
     _debounceTimer?.cancel();
     final cleanQuery = query.trim();
     if (cleanQuery.isEmpty) return;
-    if (InstagramSongService.extractLink(cleanQuery) != null) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-        content: Text('Link Instagram tidak didukung karena proteksi login Instagram. Gunakan link YouTube atau TikTok, atau fitur Kenali Lagu.'),
-      ));
-      return;
-    }
     final requestVersion = ++_searchVersion;
     _recognition.close();
     _social.clearMediaCache();
@@ -154,7 +147,9 @@ class _SearchScreenState extends State<SearchScreen> {
       _showingTikTokSound = false;
       _songIsHint = false;
       _detectedFromAudio = recognized != null;
-      _readingSocialLink = SocialSongService.extractLink(cleanQuery) != null;
+      _readingSocialLink =
+          SocialSongService.extractLink(cleanQuery, includeInstagram: true) !=
+              null;
       _filter = _readingSocialLink || recognized != null || _karaokeMode
           ? 'Lagu'
           : 'Semua';
@@ -177,7 +172,10 @@ class _SearchScreenState extends State<SearchScreen> {
           return;
         }
       }
-      if (TikTokSongService.extractLink(cleanQuery) != null && !findFullSong) {
+      final isSocialSound =
+          TikTokSongService.extractLink(cleanQuery) != null ||
+              InstagramSongService.extractLink(cleanQuery) != null;
+      if (isSocialSound && !findFullSong) {
         final sound = await _tiktokSounds.resolve(cleanQuery);
         if (!mounted || requestVersion != _searchVersion) return;
         setState(() {
@@ -204,7 +202,33 @@ class _SearchScreenState extends State<SearchScreen> {
         if (acoustic != null) {
           song = TikTokSong(acoustic.title, artist: acoustic.artist);
         } else {
-          song = await _social.resolveSong(cleanQuery);
+          try {
+            song = await _social.resolveSong(cleanQuery);
+          } catch (_) {
+            try {
+              final sound = await _tiktokSounds.resolve(cleanQuery);
+              final rawTitle = sound.track.title
+                  .replaceAll(
+                      RegExp(
+                          r'^(?:original\s+(?:sound|audio)|suara\s+asli)\s*-\s*',
+                          caseSensitive: false),
+                      '')
+                  .trim();
+              final rawArtist =
+                  sound.track.artist.replaceFirst('@', '').trim();
+              var hint = rawTitle.isNotEmpty ? rawTitle : rawArtist;
+              final cleaned = hint.replaceAll(
+                  RegExp(r'(?:official|channel)$', caseSensitive: false), '');
+              final query = cleaned.trim().isNotEmpty ? cleaned.trim() : hint;
+              if (query.isNotEmpty) {
+                song = TikTokSong(query, isHint: true);
+              } else {
+                rethrow;
+              }
+            } catch (_) {
+              rethrow;
+            }
+          }
         }
         if (!mounted || requestVersion != _searchVersion) return;
         setState(() {
@@ -253,7 +277,7 @@ class _SearchScreenState extends State<SearchScreen> {
       _isLoading = false;
     });
     final query = _searchController.text.trim();
-    if (SocialSongService.extractLink(query) != null) {
+    if (SocialSongService.extractLink(query, includeInstagram: true) != null) {
       _searchController.clear();
       setState(() => _searchedQuery = '');
     } else if (query.isNotEmpty) {
@@ -278,16 +302,11 @@ class _SearchScreenState extends State<SearchScreen> {
     final clipboard = await Clipboard.getData(Clipboard.kTextPlain);
     if (!mounted) return;
     final text = clipboard?.text ?? '';
-    if (InstagramSongService.extractLink(text) != null) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-        content: Text('Link Instagram tidak didukung karena proteksi login Instagram. Gunakan link YouTube atau TikTok, atau fitur Kenali Lagu.'),
-      ));
-      return;
-    }
-    final link = SocialSongService.extractLink(text);
+    final link = SocialSongService.extractLink(text, includeInstagram: true);
     if (link == null) {
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-        content: Text('Copy link YouTube atau TikTok, lalu tempel di sini.'),
+        content:
+            Text('Copy link YouTube, TikTok, atau Instagram, lalu tempel di sini.'),
       ));
       return;
     }
@@ -519,7 +538,9 @@ class _SearchScreenState extends State<SearchScreen> {
                       _detectedSong == null
                           ? (SocialSongService.isYouTubeLink(_searchedQuery)
                               ? 'Memuat video YouTube…'
-                              : 'Membaca sound TikTok…')
+                              : (InstagramSongService.extractLink(_searchedQuery) != null
+                                  ? 'Membaca audio Instagram…'
+                                  : 'Membaca sound TikTok…'))
                           : 'Mencari lagu di Cloudio…',
                       style: TextStyle(color: AppColors.textSecondary)),
                 ],
@@ -537,7 +558,9 @@ class _SearchScreenState extends State<SearchScreen> {
                           children: [
                             Text(
                                 _showingTikTokSound
-                                    ? 'Sound asli TikTok · Cuplikan'
+                                    ? (InstagramSongService.extractLink(_searchedQuery) != null
+                                        ? 'Audio Instagram · Cuplikan'
+                                        : 'Sound asli TikTok · Cuplikan')
                                     : (SocialSongService.isYouTubeLink(_searchedQuery)
                                         ? 'Video YouTube · Audio resmi'
                                         : '${_detectedFromAudio ? "Dikenali dari audio" : _songIsHint ? "Petunjuk dari caption" : "Musik ${SocialSongService.platform(_searchedQuery)}"}: $_detectedSong'),
@@ -618,7 +641,9 @@ class _SearchScreenState extends State<SearchScreen> {
                         _entityTile(entry.key.$1, entry.value, 'Album', false),
                     ] else ...[
                       _resultGroupTitle(_showingTikTokSound
-                          ? 'Sound TikTok'
+                          ? (InstagramSongService.extractLink(_searchedQuery) != null
+                              ? 'Audio Instagram'
+                              : 'Sound TikTok')
                           : (SocialSongService.isYouTubeLink(_searchedQuery)
                               ? 'Video YouTube'
                               : (_karaokeMode ? 'Karaoke' : 'Lagu'))),

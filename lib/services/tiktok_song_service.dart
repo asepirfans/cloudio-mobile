@@ -68,7 +68,10 @@ class TikTokSongService {
         'tiktok.com',
         'byteoversea.com',
         'ibytedtos.com',
-        'muscdn.com'
+        'muscdn.com',
+        'cdninstagram.com',
+        'fbcdn.net',
+        'googlevideo.com'
       ].any((host) => uri.host == host || uri.host.endsWith('.$host'));
 
   /// Only the requested post's actual music/video media, never recommendations.
